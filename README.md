@@ -15,13 +15,13 @@ npm install --global github:charliejamesdevzx/bboy-password-toolkit#v1.0.0
 ## Command line
 
 ```bash
-bboy-password-toolkit generate
-bboy-password-toolkit generate --length 30 --no-symbols --exclude-ambiguous
-bboy-password-toolkit passphrase --words 7 --capitalize
+bboy-password-toolkit generate --output password.txt
+bboy-password-toolkit generate -o strong.txt --length 30 --no-symbols --exclude-ambiguous
+bboy-password-toolkit passphrase -o phrase.txt --words 7 --capitalize
 bboy-password-toolkit strength
 ```
 
-Generated values go to standard output and their entropy to standard error, so output can be piped safely.
+Generated values are never printed. They go to a new file that only your user account can read, one per line, and the terminal shows only how many were saved and their entropy. An existing file is never replaced. Move the value to a password manager, then delete the file.
 
 Passwords contain at least one character from each selected class. Whole passwords are drawn until one qualifies, so no position is predictable. The entropy is calculated from the exact number of possible results.
 
@@ -58,10 +58,10 @@ estimateStrength('qwertyuiop').label; // 'very weak'
 ## Limits and security
 
 - The strength result is an estimate, not a guarantee. It looks for common passwords, listed words, sequences, repeats, keyboard runs and dates, including reversed text and simple letter swaps. Its lists are short and mostly English, and it cannot know if a password has leaked, is reused, or relates to you.
-- The estimate is deliberately low for random text, about 3.3 bits per character at most. A generated 20-character password has about 130 bits, but is usually estimated between 50 and 66. For generated values, rely on the entropy printed when they are made.
+- The estimate is deliberately low for random text, about 3.3 bits per character at most. A generated 20-character password has about 130 bits, but is usually estimated between 50 and 66. For generated values, rely on the entropy shown when they are made.
 - Labels change at 28, 40, 50 and 60 bits. Only the first 128 characters are analyzed, and the maximum length is 4096.
 - JavaScript cannot reliably erase strings from memory, so a password may stay there until the process ends.
-- Generated values printed to a terminal can remain in its scrollback.
+- The output file is not encrypted. Backups and folder syncing can copy it, and deleting it may not erase it from the disk, so do not keep it longer than needed. On Windows the file gets the permissions of its folder instead of being limited to your account.
 - To store passwords for users of your own service, use a password hash such as Argon2id or scrypt. This tool does not do that.
 
 See [SECURITY.md](SECURITY.md) to report a vulnerability and [CONTRIBUTING.md](CONTRIBUTING.md) to contribute.

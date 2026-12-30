@@ -6,9 +6,11 @@ import {
   generatePassword,
   MAX_PASSWORD_LENGTH,
 } from '../src/index.js';
+import { writePrivateFile } from '../src/private-file.js';
 import { promptHidden } from '../src/prompt.js';
 
-const HELP = `Usage: bboy-password-toolkit <generate|passphrase|strength> [options]
+const HELP = `Usage: bboy-password-toolkit <generate|passphrase> --output <file> [options]
+       bboy-password-toolkit strength
 
 generate:
   --length <4-1024>       Characters (default 20)
@@ -22,6 +24,8 @@ passphrase:
   --capitalize            Start each word with a capital
 
 generate and passphrase:
+  -o, --output <file>     New file for the result, one per line. Required, because
+                          generated values are never printed
   --count <1-1000>        How many (default 1)
 
 strength:
@@ -39,19 +43,33 @@ function stop(message, code) {
   process.exitCode = code;
 }
 
+/** @param {string | undefined} path */
+function checkOutput(path) {
+  if (path === undefined || path === '' || path === '-') {
+    throw new TypeError('Name a new file with --output. Generated values are never printed');
+  }
+  return path;
+}
+
 /** @param {string} text @param {string} name */
 function wholeNumber(text, name) {
   if (!/^\d{1,6}$/.test(text)) throw new RangeError(`${name} must be a whole number`);
   return Number(text);
 }
 
-/** @param {string} text @param {() => { text: string, entropy: number }} make */
-function printMany(text, make) {
-  const count = wholeNumber(text, 'Count');
+/**
+ * @param {string | undefined} output
+ * @param {string} countText
+ * @param {() => { text: string, entropy: number }} make
+ */
+function saveMany(output, countText, make) {
+  const path = checkOutput(output);
+  const count = wholeNumber(countText, 'Count');
   if (count < 1 || count > 1000) throw new RangeError('Count must be from 1 to 1000');
   const made = Array.from({ length: count }, make);
-  console.log(made.map((item) => item.text).join('\n'));
-  console.error(`Entropy: ${made[0]?.entropy.toFixed(1)} bits${count > 1 ? ' each' : ''}`);
+  writePrivateFile(path, made.map((item) => `${item.text}\n`).join(''));
+  console.log(`Saved ${count} to the output file`);
+  console.log(`Entropy: ${made[0]?.entropy.toFixed(1)} bits${count > 1 ? ' each' : ''}`);
 }
 
 async function readPassword() {
@@ -92,6 +110,7 @@ function generate(args) {
     options: {
       length: { type: 'string', default: '20' },
       count: { type: 'string', default: '1' },
+      output: { type: 'string', short: 'o' },
       'no-lower': { type: 'boolean', default: false },
       'no-upper': { type: 'boolean', default: false },
       'no-digits': { type: 'boolean', default: false },
@@ -107,7 +126,7 @@ function generate(args) {
     symbols: !values['no-symbols'],
     excludeAmbiguous: values['exclude-ambiguous'],
   };
-  printMany(values.count, () => {
+  saveMany(values.output, values.count, () => {
     const { password, entropy } = generatePassword(options);
     return { text: password, entropy };
   });
@@ -120,13 +139,14 @@ function passphrase(args) {
     options: {
       words: { type: 'string', default: '6' },
       count: { type: 'string', default: '1' },
+      output: { type: 'string', short: 'o' },
       separator: { type: 'string', default: '-' },
       capitalize: { type: 'boolean', default: false },
     },
   });
   const { separator, capitalize } = values;
   const words = wholeNumber(values.words, 'Words');
-  printMany(values.count, () => {
+  saveMany(values.output, values.count, () => {
     const { passphrase: text, entropy } = generatePassphrase({ words, separator, capitalize });
     return { text, entropy };
   });

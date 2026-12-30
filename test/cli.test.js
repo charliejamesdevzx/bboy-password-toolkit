@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { test } from 'node:test';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promptHidden } from '../src/prompt.js';
 
@@ -11,20 +22,60 @@ const CLI = fileURLToPath(new URL('../bin/cli.js', import.meta.url));
 const run = (args, input = '') =>
   spawnSync(process.execPath, [CLI, ...args], { input, encoding: 'utf8', timeout: 10_000 });
 
-test('generates passwords on standard output and reports entropy separately', () => {
-  const result = run(['generate', '--length', '30', '--count', '5', '--no-symbols']);
+const dir = mkdtempSync(join(tmpdir(), 'bboy-password-'));
+after(() => rmSync(dir, { recursive: true }));
+
+test('saves passwords to a private file and never prints them', () => {
+  const path = join(dir, 'passwords.txt');
+  const result = run(['generate', '--length', '30', '--count', '5', '--no-symbols', '-o', path]);
   assert.equal(result.status, 0);
-  const lines = result.stdout.trimEnd().split('\n');
+  assert.match(result.stdout, /^Saved 5 to the output file\nEntropy: 178\.\d bits each\n$/);
+  assert.equal(result.stderr, '');
+  const lines = readFileSync(path, 'utf8').trimEnd().split('\n');
   assert.equal(new Set(lines).size, 5);
-  for (const line of lines) assert.match(line, /^[A-Za-z0-9]{30}$/);
-  assert.match(result.stderr, /^Entropy: 178\.\d bits each\n$/);
-  assert.match(run(['generate', '--exclude-ambiguous']).stdout, /^[^0Oo1lI|\n]{20}\n$/);
+  for (const line of lines) {
+    assert.match(line, /^[A-Za-z0-9]{30}$/);
+    assert.ok(!result.stdout.includes(line));
+  }
+  if (process.platform !== 'win32') assert.equal(statSync(path).mode & 0o777, 0o600);
+
+  const plain = join(dir, 'plain.txt');
+  run(['generate', '--exclude-ambiguous', '--output', plain]);
+  assert.match(readFileSync(plain, 'utf8'), /^[^0Oo1lI|\n]{20}\n$/);
 });
 
-test('generates passphrases', () => {
-  const result = run(['passphrase', '--words', '4', '--separator', '_', '--capitalize']);
-  assert.match(result.stdout, /^[A-Z][a-z]+(_[A-Z][a-z]+){3}\n$/);
-  assert.match(result.stderr, /^Entropy: 44\.8 bits\n$/);
+test('saves passphrases', () => {
+  const path = join(dir, 'phrase.txt');
+  const options = ['--words', '4', '--separator', '_', '--capitalize'];
+  const result = run(['passphrase', ...options, '-o', path]);
+  assert.equal(result.stdout, 'Saved 1 to the output file\nEntropy: 44.8 bits\n');
+  assert.match(readFileSync(path, 'utf8'), /^[A-Z][a-z]+(_[A-Z][a-z]+){3}\n$/);
+});
+
+test('refuses to print, overwrite or follow a link', () => {
+  for (const command of ['generate', 'passphrase']) {
+    for (const args of [[], ['-o', '-'], ['-o', '']]) {
+      const result = run([command, ...args]);
+      assert.equal(result.status, 2);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, /--output/);
+    }
+  }
+  const existing = join(dir, 'existing.txt');
+  writeFileSync(existing, 'keep');
+  const refused = run(['generate', '-o', existing]);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /already exists and was left unchanged/);
+  assert.equal(readFileSync(existing, 'utf8'), 'keep');
+
+  if (process.platform !== 'win32') {
+    const target = join(dir, 'target.txt');
+    symlinkSync(target, join(dir, 'link.txt'));
+    assert.equal(run(['generate', '-o', join(dir, 'link.txt')]).status, 2);
+    assert.equal(existsSync(target), false);
+    assert.equal(run(['generate', '-o', '/dev/stdout']).status, 2);
+  }
+  assert.match(run(['generate', '-o', join(dir, 'no', 'x')]).stderr, /ENOENT/);
 });
 
 test('strength reads standard input and never repeats the password', () => {
@@ -59,10 +110,10 @@ test('usage errors exit with 2', () => {
   assert.equal(run(['--help']).status, 0);
   assert.equal(run(['strength', '--help']).status, 0);
   assert.equal(run([]).status, 2);
-  assert.equal(run(['generate', '--length', '3']).status, 2);
-  assert.equal(run(['generate', '--length', '1e2']).status, 2);
-  assert.equal(run(['generate', '--count', '1001']).status, 2);
-  assert.equal(run(['passphrase', '--separator', '']).status, 2);
+  assert.equal(run(['generate', '--length', '3', '-o', join(dir, 'unused')]).status, 2);
+  assert.equal(run(['generate', '--length', '1e2', '-o', join(dir, 'unused')]).status, 2);
+  assert.equal(run(['generate', '--count', '1001', '-o', join(dir, 'unused')]).status, 2);
+  assert.equal(run(['passphrase', '--separator', '', '-o', join(dir, 'unused')]).status, 2);
   assert.equal(run(['strength'], '').status, 2);
   assert.equal(run(['strength'], 'two\nlines').status, 2);
   assert.equal(run(['strength'], 'a'.repeat(100_000)).status, 2);
